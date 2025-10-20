@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Digital Firecrackers</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load Tone.js for sound synthesis -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <style>
+        /* Custom styles for the canvas to ensure it fills the container and sets the cursor */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0d0d1f; /* Deep dark blue background */
+            cursor: crosshair;
+            margin: 0;
+            overflow: hidden;
+        }
+        #fireworks-canvas {
+            display: block;
+            touch-action: none; /* Prevents unwanted scrolling on touch devices */
+        }
+        #controls {
+            z-index: 10;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-center">
+
+    <div id="controls" class="fixed top-0 w-full p-4 text-center">
+        <h1 class="text-3xl font-bold text-gray-100 mb-2">Digital Firecrackers</h1>
+        <button id="launch-button" 
+            class="bg-red-600 hover:bg-red-700 text-white font-semibold py-2 px-6 rounded-full shadow-lg transition duration-200 transform active:scale-95"
+            onclick="initAudioAndLaunch()">
+            Click to Start & Launch MASSIVE BARRAGE!
+        </button>
+        <p id="message" class="text-sm text-gray-400 mt-2">Click or tap anywhere on the screen to launch fireworks.</p>
+    </div>
+
+    <!-- The Canvas where the fireworks are drawn -->
+    <canvas id="fireworks-canvas"></canvas>
+
+    <script>
+        // --- Global Variables and Setup ---
+        
+        const canvas = document.getElementById('fireworks-canvas');
+        const ctx = canvas.getContext('2d');
+        const launchButton = document.getElementById('launch-button');
+
+        let particles = [];
+        let isAudioReady = false;
+        
+        const GRAVITY = 0.05;
+        const RESISTANCE = 0.99;
+        
+        // Resize canvas to fill the viewport
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+
+        // --- Tone.js Sound Synthesis Setup ---
+        
+        let explosionNoise;
+        let whistleSynth;
+
+        function setupTone() {
+            // 1. Explosion/Crack Sound: Short, sharp white noise
+            explosionNoise = new Tone.NoiseSynth({
+                noise: { type: 'white' },
+                envelope: {
+                    attack: 0.001, 
+                    decay: 0.2, // Quick decay for a sharp sound
+                    sustain: 0, 
+                    release: 0.1
+                }
+            }).toDestination();
+
+            // 2. Whistle/Ascent Sound: Simple rising pitch
+            whistleSynth = new Tone.Synth({
+                oscillator: { type: "triangle" },
+                envelope: { 
+                    attack: 0.01, 
+                    decay: 0.5, 
+                    sustain: 0, 
+                    release: 0.5 
+                }
+            }).toDestination();
+        }
+
+        /**
+         * Launches multiple firecracker shells with a slight delay for staggering.
+         * @param {number} count The number of firecrackers to launch.
+         */
+        function launchFirecrackerBarrage(count) {
+            for (let i = 0; i < count; i++) {
+                // Launch at a random position near the top half of the screen
+                const targetX = Math.random() * canvas.width * 0.8 + canvas.width * 0.1;
+                const targetY = Math.random() * canvas.height * 0.5 + 50;
+                
+                // Stagger the launches slightly for a less robotic sound/visual effect
+                setTimeout(() => {
+                    launchFirecracker(targetX, targetY);
+                }, i * 40); // 40ms delay between launches
+            }
+        }
+
+
+        /**
+         * Initializes the Tone.js AudioContext on user interaction and launches the first barrage.
+         */
+        async function initAudioAndLaunch(x = canvas.width / 2, y = canvas.height / 2) {
+            if (!isAudioReady) {
+                // Initialize audio context
+                await Tone.start();
+                setupTone();
+                isAudioReady = true;
+
+                // Update UI for barrage mode
+                launchButton.textContent = "Click/Tap for New Barrage!";
+                launchButton.classList.remove('bg-red-600', 'hover:bg-red-700');
+                launchButton.classList.add('bg-blue-600', 'hover:bg-blue-700');
+                document.getElementById('message').textContent = "Click or tap anywhere on the screen for a huge, staggered burst of fireworks.";
+
+                // --- Initial Massive Barrage (40 firecrackers) ---
+                launchFirecrackerBarrage(40);
+                
+            } else {
+                // Subsequent clicks trigger a smaller, concentrated barrage (10 firecrackers)
+                launchFirecrackerBarrage(10);
+            }
+        }
+
+        function playExplosionSound() {
+            explosionNoise.triggerAttackRelease("8n");
+        }
+
+        function playWhistleSound(startFreq, endFreq) {
+            whistleSynth.triggerAttack(startFreq);
+            whistleSynth.frequency.linearRampToValueAtTime(endFreq, Tone.now() + 0.4);
+            whistleSynth.triggerRelease(Tone.now() + 0.4);
+        }
+
+        // --- Particle Class (Unchanged) ---
+
+        class Particle {
+            constructor(x, y, vx, vy, color, isShell = false) {
+                this.x = x;
+                this.y = y;
+                this.vx = vx;
+                this.vy = vy;
+                this.color = color;
+                this.alpha = 1;
+                this.isShell = isShell;
+                this.size = isShell ? 3 : 2;
+                this.age = 0;
+            }
+
+            update() {
+                if (this.isShell) {
+                    this.vy += GRAVITY;
+                    // Check if shell is slowing down (peak height) or out of view
+                    if (this.vy > 0 || this.y < 50) {
+                        this.explode();
+                        return true; // Mark for removal
+                    }
+                } else {
+                    this.vy += GRAVITY;
+                    this.vx *= RESISTANCE;
+                    this.vy *= RESISTANCE;
+                    this.alpha -= 0.01; 
+                    this.age++;
+                }
+                
+                this.x += this.vx;
+                this.y += this.vy;
+
+                return this.alpha <= 0;
+            }
+
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = Math.max(0, this.alpha);
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+
+            explode() {
+                if (!this.isShell) return;
+
+                playExplosionSound();
+
+                const hue = Math.random() * 360;
+                const particleColor = `hsl(${hue}, 99%, 60%)`;
+                const particleCount = 50 + Math.floor(Math.random() * 50);
+
+                for (let i = 0; i < particleCount; i++) {
+                    const angle = Math.random() * Math.PI * 2;
+                    const speed = Math.random() * 5 + 1;
+                    const vx = Math.cos(angle) * speed;
+                    const vy = Math.sin(angle) * speed;
+                    particles.push(new Particle(this.x, this.y, vx, vy, particleColor));
+                }
+            }
+        }
+
+
+        // --- Launching Logic (Updated) ---
+        
+        function launchFirecracker(targetX, targetY) {
+            if (!isAudioReady) {
+                initAudioAndLaunch(targetX, targetY);
+                return;
+            }
+
+            // MODIFICATION: Start X is now randomized across the entire width of the canvas
+            const startX = Math.random() * canvas.width;
+            const startY = canvas.height;
+            
+            // Calculate initial velocity to reach the target roughly
+            const initialVy = -Math.sqrt(2 * GRAVITY * (startY - targetY) * 20); 
+            
+            // Determine Vx based on distance to targetX
+            const dx = targetX - startX;
+            const flightTime = Math.abs(initialVy) / GRAVITY;
+            const initialVx = dx / flightTime * 0.5;
+
+            const shell = new Particle(startX, startY, initialVx, initialVy, 'white', true);
+            particles.push(shell);
+            
+            playWhistleSound(200, 600); 
+        }
+
+        // --- Event Listeners (Unchanged) ---
+        
+        canvas.addEventListener('click', (e) => {
+            // Check audio state before deciding to initialize or launch
+            if (!isAudioReady) {
+                 initAudioAndLaunch(e.clientX, e.clientY);
+            } else {
+                // Subsequent clicks trigger a small barrage
+                launchFirecrackerBarrage(10);
+            }
+        });
+        
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault(); 
+            const touch = e.touches[0];
+            
+            // Check audio state before deciding to initialize or launch
+            if (!isAudioReady) {
+                 initAudioAndLaunch(touch.clientX, touch.clientY);
+            } else {
+                // Subsequent taps trigger a small barrage
+                launchFirecrackerBarrage(10);
+            }
+        }, { passive: false });
+
+        // --- Animation Loop (Unchanged) ---
+
+        function animate() {
+            // Black background with a slight transparency for a fading trail effect
+            ctx.fillStyle = 'rgba(13, 13, 31, 0.1)'; 
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            const newParticles = [];
+            for (let i = 0; i < particles.length; i++) {
+                const particle = particles[i];
+                const isDead = particle.update();
+
+                if (!isDead) {
+                    particle.draw();
+                    newParticles.push(particle);
+                }
+            }
+            particles = newParticles;
+
+            requestAnimationFrame(animate);
+        }
+
+        // Start the animation loop when the window loads
+        window.onload = function() {
+            animate();
+        };
+
+    </script>
+</body>
+</html>
